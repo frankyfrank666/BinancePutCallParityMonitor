@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>BTC Options – Put-Call Parity</title>
+<style>
+  :root {
+    --bg: #0d0f14; --surface: #161b25; --surface2: #1e2535;
+    --border: #2a3347; --accent: #f0b90b;
+    --green: #0ecb81; --red: #f6465d;
+    --text: #e8ecf0; --muted: #7b8599;
+    --header-height: 49px;
+    --layout-offset: 170px;
+    --thead-row1-height: 24px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'SF Mono', 'Consolas', monospace; font-size: 13px; height: 100vh; overflow: hidden; }
+
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 20px; border-bottom: 1px solid var(--border);
+    background: var(--surface); position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { font-size: 15px; font-weight: 700; color: var(--accent); }
+  #status-text { font-size: 11px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink:0; transition: background .3s; }
+  .dot.live { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .dot.err  { background: var(--red); }
+  .spot-box { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; }
+  .spot-lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+  .spot-val { font-size: 20px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+  .tabs { display: flex; gap: 4px; padding: 10px 20px; border-bottom: 1px solid var(--border); overflow-x: auto; background: var(--surface); position: sticky; top: var(--header-height); z-index: 9; }
+  .tab { padding: 5px 14px; border-radius: 4px; cursor: pointer; white-space: nowrap; border: 1px solid var(--border); color: var(--muted); background: var(--bg); transition: all .15s; font-size: 12px; }
+  .tab:hover { border-color: var(--accent); color: var(--text); }
+  .tab.active { background: var(--accent); color: #000; font-weight: 700; border-color: var(--accent); }
+
+  .controls { display: flex; align-items: center; gap: 16px; padding: 8px 20px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+  .coin-select { background: var(--surface2); color: var(--text); border: 1px solid var(--border); padding: 4px 8px; border-radius: 4px; font-size: 11px; }
+  .toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .toggle input { accent-color: var(--accent); }
+
+  .table-wrap { overflow: auto; padding: 0 20px 20px; height: calc(100vh - var(--layout-offset)); }
+  table { width: 100%; border-collapse: collapse; }
+
+  thead th {
+    text-align: right; padding: 7px 10px; font-size: 10px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .7px;
+    border-bottom: 2px solid var(--border); white-space: nowrap;
+    position: sticky; background: var(--bg); z-index: 4;
+  }
+  thead tr:first-child th { top: 0; border-bottom: 1px solid var(--border); padding-bottom: 2px; }
+  thead tr:last-child th  { top: var(--thead-row1-height); border-bottom: 2px solid var(--border); }
+  thead th:first-child { text-align: left; }
+  .th-group { text-align: center !important; border-left: 1px solid var(--border); }
+
+  tbody tr { border-bottom: 1px solid rgba(42,51,71,.6); transition: background .08s; }
+  tbody tr:hover { background: var(--surface2); }
+  tbody tr.atm-row { background: rgba(240,185,11,.05); }
+  tbody tr.atm-row:hover { background: rgba(240,185,11,.1); }
+  td { padding: 8px 10px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td:first-child { text-align: left; }
+  .bl { border-left: 1px solid var(--border); }
+
+  .strike-val { font-weight: 700; }
+  .atm-tag { font-size: 9px; color: var(--accent); margin-left: 4px; vertical-align: middle; }
+  .itm { color: var(--accent); }
+  .otm { color: var(--muted); }
+  .muted { color: var(--muted); font-size: 11px; }
+
+  .pcp-cell { min-width: 100px; }
+  .pcp-val { font-weight: 700; display: block; }
+  .pcp-val.pos { color: var(--green); }
+  .pcp-val.neg { color: var(--red); }
+  .pcp-val.flat { color: var(--muted); }
+  .bar-track { height: 3px; background: var(--border); border-radius: 2px; margin-top: 3px; }
+  .bar-fill  { height: 3px; border-radius: 2px; transition: width .4s; }
+
+  .greek { color: #8a9bb5; }
+
+  .flash-up   { animation: flashUp .4s ease-out; }
+  .flash-down { animation: flashDn .4s ease-out; }
+  @keyframes flashUp { from { background: rgba(14,203,129,.25); } to { background: transparent; } }
+  @keyframes flashDn { from { background: rgba(246,70,93,.25); }  to { background: transparent; } }
+
+  #empty { padding: 60px 20px; color: var(--muted); text-align: center; font-size: 14px; }
+
+  .legend { display: flex; gap: 18px; padding: 8px 20px; font-size: 10px; color: var(--muted); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 5px; }
+  .ldot { width: 7px; height: 7px; border-radius: 50%; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="dot" id="dot"></div>
+  <h1>&#11041; BTC Options &middot; Put-Call Parity</h1>
+  <span id="status-text">Connecting&hellip;</span>
+  <div class="spot-box">
+    <span class="spot-lbl">BTC Index</span>
+    <span class="spot-val" id="spot-val">&mdash;</span>
+  </div>
+</header>
+
+<div class="tabs" id="tabs"></div>
+
+<div class="legend">
+  <span class="legend-item"><span class="ldot" style="background:var(--accent)"></span> ITM</span>
+  <span class="legend-item"><span class="ldot" style="background:var(--muted)"></span> OTM</span>
+  <span class="legend-item"><span class="ldot" style="background:var(--green)"></span> PCP &gt; 0 &middot; put rich vs call</span>
+  <span class="legend-item"><span class="ldot" style="background:var(--red)"></span> PCP &lt; 0 &middot; call rich vs put</span>
+  <span class="legend-item" style="margin-left:auto">C<sub>ask</sub>&minus;P<sub>bid</sub>&minus;Spot+K &nbsp;|&nbsp; Spot&minus;K&minus;C<sub>bid</sub>+P<sub>ask</sub></span>
+</div>
+
+<div class="controls">
+  <label>
+    Coin
+    <select id="coin-select" class="coin-select">
+      <option value="BTC" selected>BTC</option>
+      <option value="ETH">ETH</option>
+      <option value="SOL">SOL</option>
+      <option value="DOGE">DOGE</option>
+      <option value="BNB">BNB</option>
+      <option value="XRP">XRP</option>
+    </select>
+  </label>
+  <label class="toggle"><input type="checkbox" id="otm-only"> OTM only</label>
+  <span id="count-label"></span>
+</div>
+
+<div class="table-wrap">
+  <div id="empty">Connecting to Binance WebSocket&hellip;</div>
+  <table id="tbl" style="display:none">
+    <thead>
+      <tr>
+        <th rowspan="2">Strike</th>
+        <th colspan="4" class="th-group">CALL</th>
+        <th colspan="4" class="th-group">PUT</th>
+        <th rowspan="2" class="th-group pcp-cell">C<sub>ask</sub> &minus; P<sub>bid</sub> &minus; Spot + K</th>
+        <th rowspan="2" class="th-group pcp-cell">Spot &minus; K &minus; C<sub>bid</sub> + P<sub>ask</sub></th>
+        <th colspan="2" class="th-group">Greeks</th>
+      </tr>
+      <tr>
+        <th class="bl">Bid</th><th>BidQ</th><th>Ask</th><th>AskQ</th>
+        <th class="bl">Bid</th><th>BidQ</th><th>Ask</th><th>AskQ</th>
+        <th class="bl">&Gamma; Call</th><th>Vega C</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<script>
+const WS_BASE_URL = 'wss://fstream.binance.com/market/stream?streams=';
+const COINS = ['BTC', 'ETH', 'SOL', 'DOGE', 'BNB', 'XRP'];
+const CONTRACT_SIZE = {
+  BTC: 1,
+  ETH: 1,
+  SOL: 1,
+  BNB: 1,
+  XRP: 100,
+  DOGE: 1000,
+};
+
+let currentCoin = 'BTC';
+
+let spot = null;
+let spotRaw = null;
+let strikes = {};
+let activeExpiry = null;
+let ws = null;
+let prevPcp = {};
+
+const $ = id => document.getElementById(id);
+const fmt   = (n, d=2) => n == null || isNaN(n) ? '\u2014' : (+n).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
+const fmtP  = n => n == null ? '\u2014' : (n >= 0 ? '+' : '') + fmt(n);
+const fmtQ  = n => n == null || isNaN(n) || n === 0 ? '\u2014' : fmt(n, 4);
+const fmtPct= n => n == null || isNaN(n) ? '\u2014' : fmt(+n * 100, 1) + '%';
+
+function updateLayoutMetrics() {
+  const headerH = document.querySelector('header')?.offsetHeight || 0;
+  const tabsH = $('tabs')?.offsetHeight || 0;
+  const legendH = document.querySelector('.legend')?.offsetHeight || 0;
+  const controlsH = document.querySelector('.controls')?.offsetHeight || 0;
+  const row1H = document.querySelector('#tbl thead tr:first-child')?.offsetHeight || 24;
+
+  // Keep scrolling region stable and sticky offsets aligned even when fonts/zoom change.
+  const layoutOffset = headerH + tabsH + legendH + controlsH + 8;
+  document.documentElement.style.setProperty('--header-height', headerH + 'px');
+  document.documentElement.style.setProperty('--layout-offset', layoutOffset + 'px');
+  document.documentElement.style.setProperty('--thead-row1-height', row1H + 'px');
+}
+
+function countDecimals(n) {
+  if (!isFinite(n)) return 0;
+  const s = String(n).toLowerCase();
+  if (s.includes('e-')) {
+    const [base, exp] = s.split('e-');
+    const e = parseInt(exp, 10);
+    const baseDec = (base.split('.')[1] || '').length;
+    return e + baseDec;
+  }
+  return (s.split('.')[1] || '').length;
+}
+
+function inferStrikeDecimals(strikeValues, spotValue) {
+  if (!Array.isArray(strikeValues) || strikeValues.length < 2) {
+    if (!isFinite(spotValue)) return 0;
+    if (spotValue >= 1000) return 0;
+    if (spotValue >= 100) return 1;
+    if (spotValue >= 1) return 2;
+    return 4;
+  }
+
+  let minDiff = Infinity;
+  for (let i = 1; i < strikeValues.length; i++) {
+    const diff = Math.abs(strikeValues[i] - strikeValues[i - 1]);
+    if (diff > 0 && diff < minDiff) minDiff = diff;
+  }
+
+  if (!isFinite(minDiff) || minDiff === Infinity) {
+    if (spotValue >= 1000) return 0;
+    if (spotValue >= 100) return 1;
+    if (spotValue >= 1) return 2;
+    return 4;
+  }
+
+  return Math.min(6, Math.max(0, countDecimals(minDiff)));
+}
+
+function connect() {
+  setStatus('connecting');
+  updateLayoutMetrics();
+  ws = new WebSocket(WS_BASE_URL + currentCoin.toLowerCase() + 'usdt@optionMarkPrice');
+
+  ws.onopen = () => setStatus('live');
+
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    const data = msg.data ?? msg;
+    if (!Array.isArray(data)) return;
+
+    for (const opt of data) {
+      const parts = opt.s.split('-');
+      if (parts.length !== 4) continue;
+      if (parts[0] !== currentCoin) continue;
+      const expiry = parts[1];
+      const strike = parseFloat(parts[2]);
+      const type   = parts[3];
+
+      if (!strikes[expiry]) strikes[expiry] = {};
+      if (!strikes[expiry][strike]) strikes[expiry][strike] = {};
+
+      strikes[expiry][strike][type] = {
+        mark:  parseFloat(opt.mp),
+        bid:   parseFloat(opt.bo),
+        ask:   parseFloat(opt.ao),
+        bidq:  parseFloat(opt.bq),
+        askq:  parseFloat(opt.aq),
+        iv:    parseFloat(type === 'C' ? opt.a : opt.b),
+        delta: parseFloat(opt.d),
+        gamma: parseFloat(opt.g),
+        vega:  parseFloat(opt.v),
+      };
+
+      if (opt.i) {
+        spot = parseFloat(opt.i);
+        spotRaw = opt.i;
+      }
+    }
+
+    $('spot-val').textContent = spotRaw ?? '\u2014';
+    renderTabs();
+    scheduleRender();
+  };
+
+  ws.onerror = () => setStatus('err');
+  ws.onclose = () => { setStatus('err'); setTimeout(connect, 3000); };
+}
+
+function resetForCoinChange() {
+  spot = null;
+  spotRaw = null;
+  strikes = {};
+  activeExpiry = null;
+  prevPcp = {};
+  lastTabKeys = '';
+  $('tabs').innerHTML = '';
+  $('tbody').innerHTML = '';
+  $('spot-val').textContent = '\u2014';
+  $('count-label').textContent = '';
+  $('tbl').style.display = 'none';
+  $('empty').style.display = '';
+  $('empty').textContent = 'Connecting to Binance WebSocket\u2026';
+}
+
+function setCoin(coin) {
+  if (!COINS.includes(coin) || coin === currentCoin) return;
+  currentCoin = coin;
+  $('status-text').textContent = 'Switching coin\u2026';
+  document.title = currentCoin + ' Options \u2013 Put-Call Parity';
+  document.querySelector('header h1').innerHTML = '&#11041; ' + currentCoin + ' Options &middot; Put-Call Parity';
+  document.querySelector('.spot-lbl').textContent = currentCoin + ' Index';
+  resetForCoinChange();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) ws.close();
+  connect();
+}
+
+function setStatus(state) {
+  $('dot').className = 'dot' + (state === 'live' ? ' live' : state === 'err' ? ' err' : '');
+  $('status-text').textContent = { connecting:'Connecting\u2026', live:'Live \u00b7 WebSocket \u00b7 1s updates', err:'Disconnected \u00b7 reconnecting\u2026' }[state] || state;
+}
+
+let lastTabKeys = '';
+function renderTabs() {
+  const expiries = Object.keys(strikes).sort();
+  if (!expiries.length) return;
+  if (!activeExpiry || !strikes[activeExpiry]) activeExpiry = expiries[0];
+  const key = expiries.join(',');
+  if (key === lastTabKeys) return;
+  lastTabKeys = key;
+  $('tabs').innerHTML = '';
+  for (const exp of expiries) {
+    const btn = document.createElement('button');
+    btn.className = 'tab' + (exp === activeExpiry ? ' active' : '');
+    btn.dataset.exp = exp;
+    btn.textContent = fmtExpiry(exp);
+    btn.onclick = () => { activeExpiry = exp; lastTabKeys = ''; renderTabs(); scheduleRender(); };
+    $('tabs').appendChild(btn);
+  }
+  updateLayoutMetrics();
+}
+
+function fmtExpiry(exp) {
+  if (exp.length !== 6) return exp;
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return exp.slice(4) + '-' + months[+exp.slice(2,4)-1] + '-20' + exp.slice(0,2);
+}
+
+let rafId = null;
+function scheduleRender() {
+  if (rafId) return;
+  rafId = requestAnimationFrame(() => { rafId = null; _renderTable(); });
+}
+
+function _renderTable() {
+  const rows = strikes[activeExpiry];
+  if (!rows || !spot) return;
+  const contractSize = CONTRACT_SIZE[currentCoin] || 1;
+
+  const otmOnly = $('otm-only').checked;
+
+  const allRows = Object.entries(rows)
+    .map(([k, v]) => {
+      const strike = parseFloat(k);
+      const C = v.C, P = v.P;
+      const pcp = null;
+      const callAskPerCoin = (C && C.ask > 0) ? C.ask : null;
+      const callBidPerCoin = (C && C.bid > 0) ? C.bid : null;
+      const putAskPerCoin = (P && P.ask > 0) ? P.ask : null;
+      const putBidPerCoin = (P && P.bid > 0) ? P.bid : null;
+      const pcp1 = (callAskPerCoin != null && putBidPerCoin != null) ? - callAskPerCoin + putBidPerCoin + spot*contractSize - strike*contractSize : null;
+      const pcp2 = (callBidPerCoin != null && putAskPerCoin != null) ? + callBidPerCoin - putAskPerCoin - spot*contractSize + strike*contractSize : null;
+      return { strike, C, P, pcp, pcp1, pcp2 };
+    })
+    .filter(r => {
+      // require both sides to have at least a bid or ask > 0
+      const cLiq = r.C && (r.C.bid > 0 || r.C.ask > 0);
+      const pLiq = r.P && (r.P.bid > 0 || r.P.ask > 0);
+      if (!cLiq || !pLiq) return false;
+      if (otmOnly) {
+        const isATM = Math.abs(r.strike - spot) / spot < 0.004;
+        if (!isATM && r.strike < spot && r.C) return false;
+        if (!isATM && r.strike > spot && r.P) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => a.strike - b.strike);
+
+  const strikeDecimals = inferStrikeDecimals(allRows.map(r => r.strike), spot);
+
+  const maxAbsPcp = Math.max(1, ...allRows.map(r => Math.max(r.pcp1 != null ? Math.abs(r.pcp1) : 0, r.pcp2 != null ? Math.abs(r.pcp2) : 0)));
+  $('count-label').textContent = allRows.length + ' strikes shown';
+
+  const tbody = $('tbody');
+  const existingMap = {};
+  for (const tr of tbody.querySelectorAll('tr')) existingMap[tr.dataset.strike] = tr;
+
+  const newKeys = new Set(allRows.map(r => String(r.strike)));
+  for (const k of Object.keys(existingMap)) if (!newKeys.has(k)) existingMap[k].remove();
+
+  let prevTr = null;
+  for (const r of allRows) {
+    const key = String(r.strike);
+    const isATM = Math.abs(r.strike - spot) / spot < 0.004;
+    const callITM = r.strike < spot, putITM = r.strike > spot;
+    const pcp1Class = r.pcp1 == null ? 'flat' : r.pcp1 > 0.5 ? 'pos' : r.pcp1 < -0.5 ? 'neg' : 'flat';
+    const pcp2Class = r.pcp2 == null ? 'flat' : r.pcp2 > 0.5 ? 'pos' : r.pcp2 < -0.5 ? 'neg' : 'flat';
+    const bar1W = r.pcp1 != null ? Math.min(100, Math.abs(r.pcp1) / maxAbsPcp * 100).toFixed(1) : 0;
+    const bar2W = r.pcp2 != null ? Math.min(100, Math.abs(r.pcp2) / maxAbsPcp * 100).toFixed(1) : 0;
+    const bar1Color = r.pcp1 != null && r.pcp1 > 0 ? 'var(--green)' : 'var(--red)';
+    const bar2Color = r.pcp2 != null && r.pcp2 > 0 ? 'var(--green)' : 'var(--red)';
+
+    const pcpKey = activeExpiry + '-' + r.strike;
+    let flash1 = '', flash2 = '';
+    if (r.pcp1 != null && prevPcp[pcpKey+'a'] != null) {
+      if (r.pcp1 > prevPcp[pcpKey+'a'] + 0.05) flash1 = 'flash-up';
+      else if (r.pcp1 < prevPcp[pcpKey+'a'] - 0.05) flash1 = 'flash-down';
+    }
+    if (r.pcp2 != null && prevPcp[pcpKey+'b'] != null) {
+      if (r.pcp2 > prevPcp[pcpKey+'b'] + 0.05) flash2 = 'flash-up';
+      else if (r.pcp2 < prevPcp[pcpKey+'b'] - 0.05) flash2 = 'flash-down';
+    }
+    if (r.pcp1 != null) prevPcp[pcpKey+'a'] = r.pcp1;
+    if (r.pcp2 != null) prevPcp[pcpKey+'b'] = r.pcp2;
+
+    const html =
+      '<td><span class="strike-val">' + fmt(r.strike, strikeDecimals) + '</span>' + (isATM ? '<span class="atm-tag">&#9668;ATM</span>' : '') + '</td>' +
+      '<td class="bl ' + (callITM?'itm':'otm') + '">' + fmt(r.C?.bid) + '</td>' +
+      '<td class="muted">' + fmtQ(r.C?.bidq != null ? r.C.bidq * contractSize : null) + '</td>' +
+      '<td class="muted">' + fmt(r.C?.ask) + '</td>' +
+      '<td class="muted">' + fmtQ(r.C?.askq != null ? r.C.askq * contractSize : null) + '</td>' +
+      '<td class="bl ' + (putITM?'itm':'otm') + '">' + fmt(r.P?.bid) + '</td>' +
+      '<td class="muted">' + fmtQ(r.P?.bidq != null ? r.P.bidq * contractSize : null) + '</td>' +
+      '<td class="muted">' + fmt(r.P?.ask) + '</td>' +
+      '<td class="muted">' + fmtQ(r.P?.askq != null ? r.P.askq * contractSize : null) + '</td>' +
+      '<td class="bl pcp-cell ' + flash1 + '">' +
+        '<span class="pcp-val ' + pcp1Class + '">' + fmtP(r.pcp1) + '</span>' +
+        '<div class="bar-track"><div class="bar-fill" style="width:' + bar1W + '%;background:' + bar1Color + '"></div></div>' +
+      '</td>' +
+      '<td class="bl pcp-cell ' + flash2 + '">' +
+        '<span class="pcp-val ' + pcp2Class + '">' + fmtP(r.pcp2) + '</span>' +
+        '<div class="bar-track"><div class="bar-fill" style="width:' + bar2W + '%;background:' + bar2Color + '"></div></div>' +
+      '</td>' +
+      '<td class="bl greek">' + fmt(r.C?.gamma,6) + '</td>' +
+      '<td class="greek">' + fmt(r.C?.vega,2) + '</td>';
+
+    let tr = existingMap[key];
+    if (!tr) { tr = document.createElement('tr'); tr.dataset.strike = key; }
+    tr.className = isATM ? 'atm-row' : '';
+    tr.innerHTML = html;
+
+    if (prevTr) { if (prevTr.nextSibling !== tr) prevTr.after(tr); }
+    else { if (tbody.firstChild !== tr) tbody.prepend(tr); }
+    prevTr = tr;
+  }
+
+  $('tbl').style.display = '';
+  $('empty').style.display = 'none';
+  updateLayoutMetrics();
+}
+
+$('otm-only').onchange = scheduleRender;
+$('coin-select').onchange = e => setCoin(e.target.value);
+window.addEventListener('resize', updateLayoutMetrics);
+
+updateLayoutMetrics();
+
+connect();
+</script>
+</body>
+</html>
